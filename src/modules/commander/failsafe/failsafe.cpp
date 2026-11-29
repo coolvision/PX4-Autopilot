@@ -608,23 +608,35 @@ void Failsafe::checkStateAndMode(const hrt_abstime &time_us, const State &state,
 		_manual_control_lost_at_arming = false;
 	}
 
-	const bool rc_loss_ignored = isFailsafeIgnored(state.user_intended_mode, _param_com_rcl_except.get())
+	const bool landing = state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+			     || state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_DESCEND;
+	const bool failsafe_landing = selectedAction() == Action::Land || selectedAction() == Action::Descend;
+	const auto link_loss_action = [failsafe_landing](int parameter, Cause cause) {
+		ActionOptions options = fromNavDllOrRclActParam(parameter);
+
+		if (failsafe_landing && options.action > Action::Warn) {
+			options = ActionOptions(Action::Land).clearOn(ClearCondition::OnModeChangeOrDisarm);
+		}
+
+		return options.causedBy(cause);
+	};
+
+	const bool rc_loss_ignored = landing || isFailsafeIgnored(state.user_intended_mode, _param_com_rcl_except.get())
 				     || ignore_any_link_loss_vtol_takeoff_fixedwing || _manual_control_lost_at_arming;
 
 	if (_param_com_rc_in_mode.get() != int32_t(RcInMode::DisableManualControl) && !rc_loss_ignored) {
 		CHECK_FAILSAFE(status_flags, manual_control_signal_lost,
-			       fromNavDllOrRclActParam(_param_nav_rcl_act.get()).causedBy(Cause::ManualControlLoss));
+			       link_loss_action(_param_nav_rcl_act.get(), Cause::ManualControlLoss));
 	}
 
 	// Ground control station connection loss
-	const bool dll_loss_ignored_land = state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
-					   || state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_PRECLAND;
+	const bool dll_loss_ignored_land = landing || state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_PRECLAND;
 
 	const bool dll_loss_ignored = isFailsafeIgnored(state.user_intended_mode, _param_com_dll_except.get())
 				      || ignore_any_link_loss_vtol_takeoff_fixedwing || dll_loss_ignored_land || !state.armed;
 
 	if (_param_nav_dll_act.get() != int32_t(gcs_connection_loss_failsafe_mode::Disabled) && !dll_loss_ignored) {
-		CHECK_FAILSAFE(status_flags, gcs_connection_lost, fromNavDllOrRclActParam(_param_nav_dll_act.get()).causedBy(Cause::GCSConnectionLoss));
+		CHECK_FAILSAFE(status_flags, gcs_connection_lost, link_loss_action(_param_nav_dll_act.get(), Cause::GCSConnectionLoss));
 	}
 
 	// VTOL transition failure (quadchute)

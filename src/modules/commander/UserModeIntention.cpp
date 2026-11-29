@@ -33,6 +33,7 @@
 
 
 #include "UserModeIntention.hpp"
+#include "ModeUtil/control_mode.hpp"
 
 UserModeIntention::UserModeIntention(const vehicle_status_s &vehicle_status,
 				     const HealthAndArmingChecks &health_and_arming_checks, ModeChangeHandler *handler)
@@ -49,8 +50,8 @@ bool UserModeIntention::change(uint8_t user_intended_nav_state, ModeChangeSource
 		user_intended_nav_state = _handler->getReplacedModeIfAny(user_intended_nav_state);
 	}
 
-	// Always allow mode change while disarmed
-	bool always_allow = force || !isArmed();
+	const bool always_allow = force || !isArmed()
+				  || (source == ModeChangeSource::User && mode_util::isDirectPilotMode(user_intended_nav_state));
 	bool allow_change = true;
 
 	if (!always_allow) {

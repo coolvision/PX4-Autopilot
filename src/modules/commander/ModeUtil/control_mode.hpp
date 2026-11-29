@@ -42,6 +42,8 @@
 namespace mode_util
 {
 
+bool isDirectPilotMode(uint8_t nav_state);
+
 void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 			   const offboard_control_mode_s &offboard_control_mode,
 			   vehicle_control_mode_s &vehicle_control_mode, SetpointType external_mode_setpoint_type);

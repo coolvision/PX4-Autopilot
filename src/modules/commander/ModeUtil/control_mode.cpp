@@ -38,6 +38,14 @@
 namespace mode_util
 {
 
+bool isDirectPilotMode(uint8_t nav_state)
+{
+	return nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+	       || nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_RTL
+	       || nav_state == vehicle_status_s::NAVIGATION_STATE_MANUAL
+	       || nav_state == vehicle_status_s::NAVIGATION_STATE_STAB;
+}
+
 static bool stabilization_required(uint8_t vehicle_type)
 {
 	return vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;

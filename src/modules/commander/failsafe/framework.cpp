@@ -32,6 +32,7 @@
  ****************************************************************************/
 
 #include "framework.h"
+#include "../ModeUtil/control_mode.hpp"
 #define DEFINE_GET_PX4_CUSTOM_MODE
 #include "../px4_custom_mode.h"
 
@@ -522,8 +523,14 @@ void FailsafeBase::getSelectedAction(const State &state, const failsafe_flags_s 
 		|| (allow_user_takeover == UserTakeoverAllowed::AlwaysModeSwitchOnly && (_user_takeover_active
 				|| want_user_takeover_mode_switch));
 
-	if (actionAllowsUserTakeover(selected_action) && takeover_allowed) {
-		if (!_user_takeover_active && rc_sticks_takeover_request) {
+	const bool direct_mode_takeover = ((user_intended_mode_updated && _last_armed) || _user_takeover_active)
+					  && mode_util::isDirectPilotMode(state.user_intended_mode)
+					  && (state.user_intended_mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+					      || !status_flags.manual_control_signal_lost)
+					  && modeCanRun(status_flags, state.user_intended_mode);
+
+	if (actionAllowsUserTakeover(selected_action) && (takeover_allowed || direct_mode_takeover)) {
+		if (!_user_takeover_active && rc_sticks_takeover_request && !direct_mode_takeover) {
 			// TODO: if the user intended mode is a stick-controlled mode, switch back to that instead
 			returned_state.updated_user_intended_mode = vehicle_status_s::NAVIGATION_STATE_POSCTL;
 		}

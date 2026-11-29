@@ -243,7 +243,7 @@ TEST_F(FailsafeTest, TakeoverDenied)
 	// Try takeover (mode switch + stick movements)
 	time += 10_ms;
 	stick_override_request = true;
-	state.user_intended_mode = vehicle_status_s::NAVIGATION_STATE_STAB;
+	state.user_intended_mode = vehicle_status_s::NAVIGATION_STATE_ACRO;
 	updated_user_intented_mode = failsafe.update(time, state, false, stick_override_request, failsafe_flags);
 	stick_override_request = false;
 	ASSERT_EQ(updated_user_intented_mode, state.user_intended_mode);
@@ -945,6 +945,84 @@ TEST_F(FailsafeTest, ReturnNeedsPilotInputButNoPosition)
 	failsafe.update(now + 10_ms, state, false, false, flags);
 	failsafe.update(now + 6_s, state, false, false, flags);
 	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
+}
+
+TEST_F(FailsafeTest, PilotCanSwitchBetweenLandReturnAndManual)
+{
+	FailsafeTester failsafe(nullptr);
+	failsafe_flags_s flags{};
+	FailsafeBase::State state{};
+	state.armed = true;
+	state.vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	state.user_intended_mode = vehicle_status_s::NAVIGATION_STATE_POSCTL;
+	hrt_abstime now = 5_s;
+	failsafe.update(now, state, false, false, flags);
+
+	flags.wind_limit_exceeded = true;
+	failsafe.update(now += 10_ms, state, false, false, flags);
+	ASSERT_EQ(failsafe.selectedAction(), FailsafeBase::Action::RTL);
+
+	for (const uint8_t mode : {
+		     vehicle_status_s::NAVIGATION_STATE_AUTO_LAND,
+		     vehicle_status_s::NAVIGATION_STATE_AUTO_RTL,
+		     vehicle_status_s::NAVIGATION_STATE_MANUAL,
+		     vehicle_status_s::NAVIGATION_STATE_STAB
+	     }) {
+		state.user_intended_mode = mode;
+		EXPECT_EQ(failsafe.update(now += 10_ms, state, true, false, flags), mode);
+		EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Warn);
+		EXPECT_EQ(failsafe.update(now += 10_ms, state, false, false, flags), mode);
+		EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Warn);
+	}
+}
+
+TEST_F(FailsafeTest, LandingContinuesAfterLosingBothControlLinks)
+{
+	const int32_t terminate = 5;
+	param_set(param_handle(px4::params::NAV_RCL_ACT), &terminate);
+	param_set(param_handle(px4::params::NAV_DLL_ACT), &terminate);
+
+	for (const uint8_t mode : {
+		     vehicle_status_s::NAVIGATION_STATE_AUTO_LAND,
+		     vehicle_status_s::NAVIGATION_STATE_AUTO_RTL
+	     }) {
+		Failsafe failsafe(nullptr);
+		failsafe_flags_s flags{};
+		mode_util::getModeRequirements(vehicle_status_s::VEHICLE_TYPE_ROTARY_WING, flags);
+		flags.local_position_invalid = true;
+		flags.local_position_invalid_relaxed = true;
+		flags.local_altitude_invalid = true;
+		flags.global_position_invalid = true;
+		flags.home_position_invalid = true;
+
+		FailsafeBase::State state{};
+		state.armed = true;
+		state.vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+		state.user_intended_mode = mode;
+		const hrt_abstime now = 5_s;
+		failsafe.update(now, state, false, false, flags);
+		ASSERT_EQ(failsafe.selectedAction(), FailsafeBase::Action::None);
+
+		// In Return, loss of pilot input makes Land the fallback. Simulate a
+		// control link which was already unavailable before arming.
+		if (mode == vehicle_status_s::NAVIGATION_STATE_AUTO_RTL) {
+			state.armed = false;
+			flags.manual_control_signal_lost = true;
+			failsafe.update(now + 1_ms, state, false, false, flags);
+			state.armed = true;
+			failsafe.update(now + 2_ms, state, false, false, flags);
+			ASSERT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
+		}
+
+		flags.manual_control_signal_lost = true;
+		flags.gcs_connection_lost = true;
+		const auto expected_action = mode == vehicle_status_s::NAVIGATION_STATE_AUTO_LAND
+					     ? FailsafeBase::Action::None : FailsafeBase::Action::Land;
+		failsafe.update(now + 10_ms, state, false, false, flags);
+		EXPECT_EQ(failsafe.selectedAction(), expected_action);
+		failsafe.update(now + 6_s, state, false, false, flags);
+		EXPECT_EQ(failsafe.selectedAction(), expected_action);
+	}
 }
 
 TEST_F(FailsafeTest, NoNotificationWhileDisarmed)

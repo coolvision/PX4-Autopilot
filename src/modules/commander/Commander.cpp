@@ -1872,8 +1872,11 @@ void Commander::executeActionRequest(const action_request_s &action_request)
 	const bool disarm_requested = action_request.action == action_request_s::ACTION_DISARM
 				      || (action_request.action == action_request_s::ACTION_TOGGLE_ARMING && isArmed());
 
-	// Silently ignore RC actions during RC calibration, except disarm.
-	if (!disarm_requested && _vehicle_status.rc_calibration_in_progress
+	const bool direct_mode_requested = action_request.action == action_request_s::ACTION_SWITCH_MODE
+					   && mode_util::isDirectPilotMode(action_request.mode);
+
+	// Silently ignore RC actions during calibration, except disarm and direct mode switches.
+	if (!disarm_requested && !direct_mode_requested && _vehicle_status.rc_calibration_in_progress
 	    && (action_request.source == action_request_s::SOURCE_STICK_GESTURE
 		|| action_request.source == action_request_s::SOURCE_RC_SWITCH
 		|| action_request.source == action_request_s::SOURCE_RC_BUTTON
