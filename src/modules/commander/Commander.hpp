@@ -136,7 +136,7 @@ private:
 
 	transition_result_t arm(arm_disarm_reason_t calling_reason, bool run_preflight_checks = true);
 
-	transition_result_t disarm(arm_disarm_reason_t calling_reason, bool forced = false);
+	void disarm(arm_disarm_reason_t calling_reason);
 
 	void battery_status_check();
 

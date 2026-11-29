@@ -152,10 +152,15 @@ void FlightModeManager::start_flight_task()
 		return;
 	}
 
+	if (_vehicle_control_mode_sub.get().flag_control_auto_enabled
+	    && !_vehicle_control_mode_sub.get().flag_control_climb_rate_enabled) {
+		switchTask(FlightTaskIndex::None);
+		return;
+	}
+
 	bool found_some_task = false;
 	bool matching_task_running = true;
 	bool task_failure = false;
-	const bool nav_state_descend = (_vehicle_status_sub.get().nav_state == vehicle_status_s::NAVIGATION_STATE_DESCEND);
 
 	// Follow me
 	if (_vehicle_status_sub.get().nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_FOLLOW_TARGET) {
@@ -189,8 +194,7 @@ void FlightModeManager::start_flight_task()
 	}
 
 	// Navigator interface for autonomous modes
-	if (_vehicle_control_mode_sub.get().flag_control_auto_enabled
-	    && !nav_state_descend) {
+	if (_vehicle_control_mode_sub.get().flag_control_auto_enabled) {
 		found_some_task = true;
 
 		if (switchTask(FlightTaskIndex::Auto) != FlightTaskError::NoError) {
@@ -263,19 +267,26 @@ void FlightModeManager::start_flight_task()
 		matching_task_running = matching_task_running && !task_failure;
 	}
 
-	// Emergency descend
-	if (nav_state_descend || task_failure) {
-		found_some_task = true;
-
-		FlightTaskError error = switchTask(FlightTaskIndex::Descend);
-
-		task_failure = (error != FlightTaskError::NoError);
-		matching_task_running = matching_task_running && !task_failure;
-	}
-
 	if (task_failure) {
-		// For some reason no task was able to start, go into failsafe flighttask
-		found_some_task = (switchTask(FlightTaskIndex::Failsafe) == FlightTaskError::NoError);
+		found_some_task = false;
+
+		const hrt_abstime now = hrt_absolute_time();
+
+		if (_vehicle_control_mode_sub.get().flag_armed
+		    && (_last_descend_request == 0 || now - _last_descend_request >= 1_s)) {
+			const vehicle_status_s &status = _vehicle_status_sub.get();
+			vehicle_command_s command{};
+			command.timestamp = now;
+			command.command = vehicle_command_s::VEHICLE_CMD_SET_NAV_STATE;
+			command.param1 = vehicle_status_s::NAVIGATION_STATE_DESCEND;
+			command.target_system = command.source_system = status.system_id;
+			command.target_component = command.source_component = status.component_id;
+			_vehicle_command_pub.publish(command);
+			_last_descend_request = now;
+		}
+
+	} else {
+		_last_descend_request = 0;
 	}
 
 	if (!found_some_task) {

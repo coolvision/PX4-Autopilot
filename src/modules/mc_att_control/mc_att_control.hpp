@@ -48,6 +48,7 @@
 #include <uORB/topics/parameter_update.h>
 #include <uORB/topics/autotune_attitude_control_status.h>
 #include <uORB/topics/hover_thrust_estimate.h>
+#include <uORB/topics/landing_gear.h>
 #include <uORB/topics/vehicle_attitude.h>
 #include <uORB/topics/vehicle_attitude_setpoint.h>
 #include <uORB/topics/vehicle_control_mode.h>
@@ -117,6 +118,7 @@ private:
 
 	uORB::Publication<vehicle_rates_setpoint_s>     _vehicle_rates_setpoint_pub{ORB_ID(vehicle_rates_setpoint)};    /**< rate setpoint publication */
 	uORB::Publication<vehicle_attitude_setpoint_s>  _vehicle_attitude_setpoint_pub;
+	uORB::Publication<landing_gear_s> _landing_gear_pub{ORB_ID(landing_gear)};
 
 	manual_control_setpoint_s       _manual_control_setpoint {};    /**< manual control setpoint */
 	vehicle_control_mode_s          _vehicle_control_mode {};       /**< vehicle control mode */
@@ -129,6 +131,7 @@ private:
 	SlewRate<float> _hover_thrust_slew_rate{.5f};
 
 	float _yaw_setpoint_stabilized{0.f};
+	float _descent_yaw{NAN};
 	float _unaided_heading{NAN}; // initialized NAN to not distract heading lock when local position never published
 	float _man_tilt_max{0.f};			/**< maximum tilt allowed for manual flight [rad] */
 
@@ -165,6 +168,7 @@ private:
 		(ParamFloat<px4::params::MC_REF_W_N>)        _param_mc_ref_w_n,
 		(ParamFloat<px4::params::MC_REF_FF>)         _param_mc_ref_ff,
 		(ParamFloat<px4::params::MC_REF_FF_MAX>)     _param_mc_ref_ff_max,
+		(ParamFloat<px4::params::MC_DESC_THR_FRAC>) _param_mc_desc_thr_frac,
 
 		/* Stabilized mode params */
 		(ParamFloat<px4::params::MAN_DEADZONE>) _param_man_deadzone,

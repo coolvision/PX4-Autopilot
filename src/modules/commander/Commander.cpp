@@ -773,32 +773,10 @@ transition_result_t Commander::arm(arm_disarm_reason_t calling_reason, bool run_
 	return TRANSITION_CHANGED;
 }
 
-transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool forced)
+void Commander::disarm(arm_disarm_reason_t calling_reason)
 {
 	if (!isArmed()) {
-		return TRANSITION_NOT_CHANGED;
-	}
-
-	if (!forced) {
-		const bool landed = (_vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
-				     || is_ground_vehicle(_vehicle_status));
-		const bool mc_manual_thrust_mode = _vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING
-						   && _vehicle_control_mode.flag_control_manual_enabled
-						   && !_vehicle_control_mode.flag_control_climb_rate_enabled;
-		const bool commanded_by_rc = (calling_reason == arm_disarm_reason_t::stick_gesture)
-					     || (calling_reason == arm_disarm_reason_t::rc_switch)
-					     || (calling_reason == arm_disarm_reason_t::rc_button);
-
-		if (!landed && !(mc_manual_thrust_mode && commanded_by_rc)) {
-			if (calling_reason != arm_disarm_reason_t::stick_gesture) {
-				mavlink_log_critical(&_mavlink_log_pub, "Disarming denied: not landed\t");
-				events::send(events::ID("commander_disarm_denied_not_landed"),
-				{events::Log::Critical, events::LogInternal::Info},
-				"Disarming denied: not landed");
-			}
-
-			return TRANSITION_DENIED;
-		}
+		return;
 	}
 
 	_vehicle_status.armed_time = 0;
@@ -826,8 +804,6 @@ transition_result_t Commander::disarm(arm_disarm_reason_t calling_reason, bool f
 	_param_com_flight_uuid.commit_no_notification();
 
 	_status_changed = true;
-
-	return TRANSITION_CHANGED;
 }
 
 Commander::Commander() :
@@ -1132,25 +1108,18 @@ Commander::handle_command(const vehicle_command_s &cmd)
 						    "Unsupported ARM_DISARM param: {1:.3}", cmd.param1);
 
 			} else {
-				// Arm is forced (checks skipped) when param2 is set to a magic number.
-				const bool forced = (static_cast<int>(lroundf(cmd.param2)) == 21196);
-
-				transition_result_t arming_res = TRANSITION_DENIED;
-				arm_disarm_reason_t arm_disarm_reason = cmd.from_external ? arm_disarm_reason_t::command_external :
-									arm_disarm_reason_t::command_internal;
+				const arm_disarm_reason_t reason = cmd.from_external ? arm_disarm_reason_t::command_external :
+								   arm_disarm_reason_t::command_internal;
 
 				if (arming_action == vehicle_command_s::ARMING_ACTION_ARM) {
-					arming_res = arm(arm_disarm_reason, cmd.from_external || !forced);
-
-				} else if (arming_action == vehicle_command_s::ARMING_ACTION_DISARM) {
-					arming_res = disarm(arm_disarm_reason, forced);
-
-				}
-
-				if (arming_res == TRANSITION_DENIED) {
-					cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED;
+					// Arm is forced (checks skipped) when param2 is set to a magic number.
+					const bool forced = (static_cast<int>(lroundf(cmd.param2)) == 21196);
+					const transition_result_t result = arm(reason, cmd.from_external || !forced);
+					cmd_result = result == TRANSITION_DENIED ? vehicle_command_ack_s::VEHICLE_CMD_RESULT_TEMPORARILY_REJECTED :
+						     vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 
 				} else {
+					disarm(reason);
 					cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 				}
 			}
@@ -1277,9 +1246,8 @@ Commander::handle_command(const vehicle_command_s &cmd)
 
 			if (_user_mode_intention.change(vehicle_status_s::NAVIGATION_STATE_AUTO_LAND, getSourceFromCommand(cmd), false,
 							force)) {
-				mavlink_log_info(&_mavlink_log_pub, "Landing at current position\t");
-				events::send(events::ID("commander_landing_current_pos"), events::Log::Info,
-					     "Landing at current position");
+				mavlink_log_info(&_mavlink_log_pub, "Landing\t");
+				events::send(events::ID("commander_landing"), events::Log::Info, "Landing");
 				cmd_result = vehicle_command_ack_s::VEHICLE_CMD_RESULT_ACCEPTED;
 
 			} else {
@@ -1901,8 +1869,11 @@ void Commander::executeActionRequest(const action_request_s &action_request)
 {
 	arm_disarm_reason_t arm_disarm_reason{};
 
-	// Silently ignore RC actions during RC calibration
-	if (_vehicle_status.rc_calibration_in_progress
+	const bool disarm_requested = action_request.action == action_request_s::ACTION_DISARM
+				      || (action_request.action == action_request_s::ACTION_TOGGLE_ARMING && isArmed());
+
+	// Silently ignore RC actions during RC calibration, except disarm.
+	if (!disarm_requested && _vehicle_status.rc_calibration_in_progress
 	    && (action_request.source == action_request_s::SOURCE_STICK_GESTURE
 		|| action_request.source == action_request_s::SOURCE_RC_SWITCH
 		|| action_request.source == action_request_s::SOURCE_RC_BUTTON
@@ -2550,7 +2521,10 @@ void Commander::handleAutoDisarm()
 				_auto_disarm_landed.set_state_and_update(true, hrt_absolute_time());
 			}
 
-			if (_auto_disarm_landed.get_state() && !_multicopter_throw_launch.isThrowLaunchInProgress()) {
+			const bool landed = _vehicle_land_detected.landed || _vehicle_land_detected.maybe_landed
+					    || is_ground_vehicle(_vehicle_status);
+
+			if (_auto_disarm_landed.get_state() && landed && !_multicopter_throw_launch.isThrowLaunchInProgress()) {
 				if (_have_taken_off_since_arming) {
 					disarm(arm_disarm_reason_t::landing);
 
@@ -2564,7 +2538,7 @@ void Commander::handleAutoDisarm()
 		_auto_disarm_killed.set_state_and_update(_actuator_armed.kill, hrt_absolute_time());
 
 		if (_auto_disarm_killed.get_state()) {
-			disarm(arm_disarm_reason_t::kill_switch, true);
+			disarm(arm_disarm_reason_t::kill_switch);
 		}
 
 	} else {
@@ -2618,7 +2592,7 @@ bool Commander::handleModeIntentionAndFailsafe()
 
 	switch (_failsafe.selectedAction()) {
 	case FailsafeBase::Action::Disarm:
-		disarm(arm_disarm_reason_t::failsafe, true);
+		disarm(arm_disarm_reason_t::failsafe);
 		break;
 
 	case FailsafeBase::Action::Terminate:

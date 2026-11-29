@@ -37,6 +37,7 @@
 #include "failsafe_action_modes.h"
 #include <uORB/topics/battery_status.h>
 #include <uORB/topics/vehicle_status.h>
+#include "../ModeUtil/control_mode.hpp"
 #include "../ModeUtil/mode_requirements.hpp"
 
 // to run: make tests TESTFILTER=failsafe_test
@@ -888,11 +889,32 @@ TEST_F(FailsafeTest, FallbackStabilizedRequiresManualControl)
 
 	// Losing altitude in AltCtl would normally fall back to Stabilized, but Stabilized needs manual control.
 	failsafe_flags.local_altitude_invalid = true;
+	failsafe_flags.local_position_invalid_relaxed = true;
 	time += 10_ms;
 	failsafe.update(time, state, false, false, failsafe_flags);
-	// checkModeFallback returns Return from NAV_RCL_ACT. The framework then cascades Return -> Land -> Descend
-	// because local altitude loss blocks both AUTO_RTL and AUTO_LAND.
-	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Descend);
+	// Local altitude loss blocks Return, but multicopter Land can run without position or altitude.
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
+}
+
+TEST_F(FailsafeTest, MulticopterLandAndDescendUseAttitudeControl)
+{
+	for (const uint8_t nav_state : {
+		     vehicle_status_s::NAVIGATION_STATE_AUTO_LAND,
+		     vehicle_status_s::NAVIGATION_STATE_DESCEND
+	     }) {
+		vehicle_control_mode_s control_mode{};
+		mode_util::getVehicleControlMode(nav_state, vehicle_status_s::VEHICLE_TYPE_ROTARY_WING, {}, control_mode,
+						 mode_util::SetpointType::Invalid);
+
+		EXPECT_TRUE(control_mode.flag_control_auto_enabled);
+		EXPECT_TRUE(control_mode.flag_control_attitude_enabled);
+		EXPECT_TRUE(control_mode.flag_control_rates_enabled);
+		EXPECT_TRUE(control_mode.flag_control_allocation_enabled);
+		EXPECT_FALSE(control_mode.flag_control_position_enabled);
+		EXPECT_FALSE(control_mode.flag_control_velocity_enabled);
+		EXPECT_FALSE(control_mode.flag_control_altitude_enabled);
+		EXPECT_FALSE(control_mode.flag_control_climb_rate_enabled);
+	}
 }
 
 TEST_F(FailsafeTest, NoNotificationWhileDisarmed)
@@ -1122,12 +1144,12 @@ TEST_F(FailsafeTest, FixedWingMissionTakeoffWithoutPosition)
 	failsafe.update(time, state, false, false, fw_flags);
 	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::None);
 
-	// Takeoff item done: the mission cannot continue without a position
+	// Takeoff item done: the mission cannot continue without a position, so it falls back to Land.
 	state.fw_mission_takeoff = false;
 	failsafe.update(time, state, false, false, fw_flags);
 	time += 6_s;
 	failsafe.update(time, state, false, false, fw_flags);
-	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Descend);
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
 }
 
 TEST_F(FailsafeTest, GnssLostUsesGnssLossActParam)

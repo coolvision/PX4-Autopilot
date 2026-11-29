@@ -47,7 +47,6 @@ void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 			   const offboard_control_mode_s &offboard_control_mode,
 			   vehicle_control_mode_s &vehicle_control_mode, SetpointType external_mode_setpoint_type)
 {
-
 	switch (nav_state) {
 	case vehicle_status_s::NAVIGATION_STATE_MANUAL:
 	case vehicle_status_s::NAVIGATION_STATE_MANUAL_PARKING:
@@ -82,7 +81,6 @@ void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 		break;
 
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_RTL:
-	case vehicle_status_s::NAVIGATION_STATE_AUTO_LAND:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_PRECLAND:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_MISSION:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER:
@@ -97,12 +95,10 @@ void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 		getControlMode(SetpointType::Rates, vehicle_control_mode);
 		break;
 
+	case vehicle_status_s::NAVIGATION_STATE_AUTO_LAND:
 	case vehicle_status_s::NAVIGATION_STATE_DESCEND:
 		vehicle_control_mode.flag_control_auto_enabled = true;
-		vehicle_control_mode.flag_control_climb_rate_enabled = true;
-		vehicle_control_mode.flag_control_attitude_enabled = true;
-		vehicle_control_mode.flag_control_rates_enabled = true;
-		vehicle_control_mode.flag_control_allocation_enabled = true;
+		getControlMode(SetpointType::Attitude, vehicle_control_mode);
 		break;
 
 	case vehicle_status_s::NAVIGATION_STATE_TERMINATION:

@@ -307,6 +307,43 @@ MulticopterAttitudeControl::Run()
 		const bool run_att_ctrl = _vehicle_control_mode.flag_control_attitude_enabled
 					  && (is_hovering || is_tailsitter_transition);
 
+		const bool open_loop_descent = run_att_ctrl && _vehicle_control_mode.flag_control_auto_enabled
+					       && !_vehicle_control_mode.flag_control_climb_rate_enabled;
+
+		if (open_loop_descent) {
+			const hrt_abstime now = hrt_absolute_time();
+			const bool attitude_reset = _quat_reset_counter != v_att.quat_reset_counter;
+
+			if (attitude_reset && v_att.timestamp > _last_attitude_setpoint) {
+				_attitude_control.adaptAttitudeSetpoint(Quatf(v_att.delta_q_reset));
+			}
+
+			if (!PX4_ISFINITE(_descent_yaw)) {
+				_descent_yaw = Eulerf(q).psi();
+				landing_gear_s gear{};
+				gear.timestamp = now;
+				gear.landing_gear = landing_gear_s::GEAR_DOWN;
+				_landing_gear_pub.publish(gear);
+
+			} else if (attitude_reset) {
+				_descent_yaw = wrap_pi(_descent_yaw + Eulerf(Quatf(v_att.delta_q_reset)).psi());
+			}
+
+			vehicle_attitude_setpoint_s setpoint{};
+			Quatf(Eulerf(0.f, 0.f, _descent_yaw)).copyTo(setpoint.q_d);
+
+			if (_vehicle_control_mode.flag_armed && _spooled_up) {
+				// Use configured hover thrust so descent is independent of vertical estimates.
+				setpoint.thrust_body[2] = -_param_mc_desc_thr_frac.get() * _param_mpc_thr_hover.get();
+			}
+
+			setpoint.timestamp = now;
+			_vehicle_attitude_setpoint_pub.publish(setpoint);
+
+		} else {
+			_descent_yaw = NAN;
+		}
+
 		if (run_att_ctrl) {
 			// Generate the attitude setpoint from stick inputs if we are in Manual/Stabilized mode
 			if (_vehicle_control_mode.flag_control_manual_enabled &&
@@ -355,7 +392,7 @@ MulticopterAttitudeControl::Run()
 
 				_stick_yaw.ekfResetHandler(delta_psi);
 
-				if (v_att.timestamp > _last_attitude_setpoint) {
+				if (!open_loop_descent && v_att.timestamp > _last_attitude_setpoint) {
 					// adapt existing attitude setpoint unless it was generated after the current attitude estimate
 					_attitude_control.adaptAttitudeSetpoint(delta_q_reset);
 				}
@@ -370,10 +407,11 @@ MulticopterAttitudeControl::Run()
 			// the status is only published while autotuning, so copy it only when it changed
 			_autotune_attitude_control_status_sub.update(&_pid_autotune);
 
-			if ((_pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
-			     || _pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH
-			     || _pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW
-			     || _pid_autotune.state == autotune_attitude_control_status_s::STATE_TEST)
+			if (!open_loop_descent
+			    && (_pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
+				|| _pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH
+				|| _pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW
+				|| _pid_autotune.state == autotune_attitude_control_status_s::STATE_TEST)
 			    && ((now - _pid_autotune.timestamp) < 1_s)) {
 				rates_sp += Vector3f(_pid_autotune.rate_sp);
 			}
