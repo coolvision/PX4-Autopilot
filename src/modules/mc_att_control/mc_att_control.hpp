@@ -132,6 +132,7 @@ private:
 
 	float _yaw_setpoint_stabilized{0.f};
 	float _descent_yaw{NAN};
+	float _return_yaw{NAN};
 	float _unaided_heading{NAN}; // initialized NAN to not distract heading lock when local position never published
 	float _man_tilt_max{0.f};			/**< maximum tilt allowed for manual flight [rad] */
 
@@ -151,6 +152,7 @@ private:
 	bool _vtol_in_transition_mode{false};
 
 	uint8_t _quat_reset_counter{0};
+	bool _return_mode{false};
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AIRMODE>)         _param_mc_airmode,

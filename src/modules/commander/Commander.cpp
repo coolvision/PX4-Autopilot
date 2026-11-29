@@ -1995,6 +1995,7 @@ void Commander::run()
 	/* initialize */
 	led_init();
 	buzzer_init();
+	_home_position.setStartupHome();
 
 #if defined(BOARD_HAS_POWER_CONTROL)
 	{

@@ -146,20 +146,34 @@ MulticopterAttitudeControl::generate_attitude_setpoint(const Quatf &q, float dt)
 {
 	vehicle_attitude_setpoint_s attitude_setpoint{};
 
-	// Avoid accumulating absolute yaw error with arming stick gesture
-	const bool arming_gesture = (_manual_control_setpoint.throttle < -.9f) && (_param_mc_airmode.get() != 2);
-
-	if (arming_gesture) {
-		_yaw_setpoint_stabilized = NAN;
-		_stick_yaw.resetYawspeed();
-	}
-
 	const float yaw = Eulerf(q).psi();
-	const float yaw_stick_input = arming_gesture
-				      ? 0.f
-				      : Sticks::expoDeadzone(_manual_control_setpoint.yaw, .6f, _param_man_deadzone.get());
-	_stick_yaw.generateYawSetpoint(attitude_setpoint.yaw_sp_move_rate, _yaw_setpoint_stabilized, yaw_stick_input, yaw, dt,
-				       _unaided_heading);
+	float yaw_setpoint = yaw;
+
+	if (_return_mode) {
+		if (!PX4_ISFINITE(_return_yaw)) {
+			_return_yaw = yaw;
+		}
+
+		yaw_setpoint = _return_yaw;
+		_yaw_setpoint_stabilized = NAN;
+		_stick_yaw.reset(yaw, _unaided_heading);
+
+	} else {
+		// Avoid accumulating absolute yaw error with arming stick gesture
+		const bool arming_gesture = (_manual_control_setpoint.throttle < -.9f) && (_param_mc_airmode.get() != 2);
+
+		if (arming_gesture) {
+			_yaw_setpoint_stabilized = NAN;
+			_stick_yaw.resetYawspeed();
+		}
+
+		const float yaw_stick_input = arming_gesture
+					      ? 0.f
+					      : Sticks::expoDeadzone(_manual_control_setpoint.yaw, .6f, _param_man_deadzone.get());
+		_stick_yaw.generateYawSetpoint(attitude_setpoint.yaw_sp_move_rate, _yaw_setpoint_stabilized, yaw_stick_input, yaw, dt,
+					       _unaided_heading);
+		yaw_setpoint = PX4_ISFINITE(_yaw_setpoint_stabilized) ? _yaw_setpoint_stabilized : yaw;
+	}
 
 	/*
 	 * Input mapping for roll & pitch setpoints
@@ -175,24 +189,27 @@ MulticopterAttitudeControl::generate_attitude_setpoint(const Quatf &q, float dt)
 	_man_pitch_input_filter.setParameters(dt, _param_mc_man_tilt_tau.get());
 
 	// we want to fly towards the direction of (roll, pitch)
-	Vector2f v = Vector2f(_man_roll_input_filter.update(_manual_control_setpoint.roll * _man_tilt_max),
-			      -_man_pitch_input_filter.update(_manual_control_setpoint.pitch * _man_tilt_max));
+	static constexpr float return_tilt_limit = math::radians(15.f);
+	const float tilt_limit = _return_mode ? return_tilt_limit : _man_tilt_max;
+	const auto stick = [this](float input) {
+		return !_return_mode || (_manual_control_setpoint.valid && PX4_ISFINITE(input)) ? input : 0.f;
+	};
+	Vector2f v(_man_roll_input_filter.update(stick(_manual_control_setpoint.roll) * tilt_limit),
+		   -_man_pitch_input_filter.update(stick(_manual_control_setpoint.pitch) * tilt_limit));
 	float v_norm = v.norm(); // the norm of v defines the tilt angle
 
-	if (v_norm > _man_tilt_max) { // limit to the configured maximum tilt angle
-		v *= _man_tilt_max / v_norm;
+	if (v_norm > tilt_limit) {
+		v *= tilt_limit / v_norm;
 	}
 
 	Quatf q_sp_rp = AxisAnglef(v(0), v(1), 0.f);
-	// Make sure there's a valid attitude quaternion with no yaw error when yaw is unlocked (NAN)
-	const float yaw_setpoint = PX4_ISFINITE(_yaw_setpoint_stabilized) ? _yaw_setpoint_stabilized : yaw;
 	// The axis angle can change the yaw as well (noticeable at higher tilt angles).
 	// This is the formula by how much the yaw changes:
 	//   let a := tilt angle, b := atan(y/x) (direction of maximum tilt)
 	//   yaw = atan(-2 * sin(b) * cos(b) * sin^2(a/2) / (1 - 2 * cos^2(b) * sin^2(a/2))).
 	const Quatf q_sp_yaw(cosf(yaw_setpoint / 2.f), 0.f, 0.f, sinf(yaw_setpoint / 2.f));
 
-	if (_vtol) {
+	if (_vtol || _return_mode) {
 		// Modify the setpoints for roll and pitch such that they reflect the user's intention even
 		// if a large yaw error(yaw_sp - yaw) is present. In the presence of a yaw error constructing
 		// an attitude setpoint from the yaw setpoint will lead to unexpected attitude behaviour from
@@ -204,9 +221,25 @@ MulticopterAttitudeControl::generate_attitude_setpoint(const Quatf &q, float dt)
 	// Align the desired tilt with the yaw setpoint
 	Quatf q_sp = q_sp_yaw * q_sp_rp;
 
+	if (_return_mode) {
+		const Eulerf tilt(q_sp_rp);
+		q_sp = Quatf(Eulerf(tilt.phi(), tilt.theta(), yaw_setpoint));
+	}
+
 	q_sp.copyTo(attitude_setpoint.q_d);
 
-	attitude_setpoint.thrust_body[2] = -throttle_curve(_manual_control_setpoint.throttle);
+	if (_return_mode) {
+		static constexpr float return_thrust_range = 0.1f;
+
+		if (_vehicle_control_mode.flag_armed && _spooled_up) {
+			const float throttle = math::constrain(stick(_manual_control_setpoint.throttle), -1.f, 1.f);
+			attitude_setpoint.thrust_body[2] = -math::constrain(_param_mpc_thr_hover.get() + return_thrust_range * throttle,
+							   0.f, 1.f);
+		}
+
+	} else {
+		attitude_setpoint.thrust_body[2] = -throttle_curve(_manual_control_setpoint.throttle);
+	}
 
 	attitude_setpoint.timestamp = hrt_absolute_time();
 	_vehicle_attitude_setpoint_pub.publish(attitude_setpoint);
@@ -267,6 +300,7 @@ MulticopterAttitudeControl::Run()
 			vehicle_status_s vehicle_status;
 
 			if (_vehicle_status_sub.copy(&vehicle_status)) {
+				_return_mode = vehicle_status.nav_state == vehicle_status_s::NAVIGATION_STATE_AUTO_RTL;
 				_vehicle_type_rotary_wing = (vehicle_status.vehicle_type == vehicle_status_s::VEHICLE_TYPE_ROTARY_WING);
 				_vtol = vehicle_status.is_vtol;
 				_vtol_in_transition_mode = vehicle_status.in_transition_mode;
@@ -309,14 +343,22 @@ MulticopterAttitudeControl::Run()
 
 		const bool open_loop_descent = run_att_ctrl && _vehicle_control_mode.flag_control_auto_enabled
 					       && !_vehicle_control_mode.flag_control_climb_rate_enabled;
+		const bool attitude_reset = _quat_reset_counter != v_att.quat_reset_counter;
+
+		if ((open_loop_descent || (_return_mode && run_att_ctrl)) && attitude_reset
+		    && v_att.timestamp > _last_attitude_setpoint) {
+			_attitude_control.adaptAttitudeSetpoint(Quatf(v_att.delta_q_reset));
+		}
+
+		if (!_return_mode || !run_att_ctrl) {
+			_return_yaw = NAN;
+
+		} else if (attitude_reset && PX4_ISFINITE(_return_yaw)) {
+			_return_yaw = wrap_pi(_return_yaw + Eulerf(Quatf(v_att.delta_q_reset)).psi());
+		}
 
 		if (open_loop_descent) {
 			const hrt_abstime now = hrt_absolute_time();
-			const bool attitude_reset = _quat_reset_counter != v_att.quat_reset_counter;
-
-			if (attitude_reset && v_att.timestamp > _last_attitude_setpoint) {
-				_attitude_control.adaptAttitudeSetpoint(Quatf(v_att.delta_q_reset));
-			}
 
 			if (!PX4_ISFINITE(_descent_yaw)) {
 				_descent_yaw = Eulerf(q).psi();
@@ -381,7 +423,7 @@ MulticopterAttitudeControl::Run()
 			}
 
 			// Check for a heading reset
-			if (_quat_reset_counter != v_att.quat_reset_counter) {
+			if (attitude_reset) {
 				const Quatf delta_q_reset(v_att.delta_q_reset);
 				const float delta_psi = Eulerf(delta_q_reset).psi();
 
@@ -392,7 +434,7 @@ MulticopterAttitudeControl::Run()
 
 				_stick_yaw.ekfResetHandler(delta_psi);
 
-				if (!open_loop_descent && v_att.timestamp > _last_attitude_setpoint) {
+				if (!open_loop_descent && !_return_mode && v_att.timestamp > _last_attitude_setpoint) {
 					// adapt existing attitude setpoint unless it was generated after the current attitude estimate
 					_attitude_control.adaptAttitudeSetpoint(delta_q_reset);
 				}
@@ -407,7 +449,7 @@ MulticopterAttitudeControl::Run()
 			// the status is only published while autotuning, so copy it only when it changed
 			_autotune_attitude_control_status_sub.update(&_pid_autotune);
 
-			if (!open_loop_descent
+			if (!open_loop_descent && !_return_mode
 			    && (_pid_autotune.state == autotune_attitude_control_status_s::STATE_ROLL
 				|| _pid_autotune.state == autotune_attitude_control_status_s::STATE_PITCH
 				|| _pid_autotune.state == autotune_attitude_control_status_s::STATE_YAW

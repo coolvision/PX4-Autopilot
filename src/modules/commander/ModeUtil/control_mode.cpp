@@ -62,6 +62,7 @@ void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 		break;
 
 	case vehicle_status_s::NAVIGATION_STATE_STAB:
+	case vehicle_status_s::NAVIGATION_STATE_AUTO_RTL:
 		vehicle_control_mode.flag_control_manual_enabled = true;
 		getControlMode(SetpointType::Attitude, vehicle_control_mode);
 		break;
@@ -80,7 +81,6 @@ void getVehicleControlMode(uint8_t nav_state, uint8_t vehicle_type,
 		getControlMode(SetpointType::Trajectory, vehicle_control_mode);
 		break;
 
-	case vehicle_status_s::NAVIGATION_STATE_AUTO_RTL:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_PRECLAND:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_MISSION:
 	case vehicle_status_s::NAVIGATION_STATE_AUTO_LOITER:

@@ -1058,21 +1058,6 @@ void Navigator::run()
 			navigation_mode_new = &_course;
 			break;
 
-		case vehicle_status_s::NAVIGATION_STATE_AUTO_RTL:
-
-			// If we are already in mission landing, do not switch.
-			if (_navigation_mode == &_mission && _mission.isLanding()) {
-				navigation_mode_new = &_mission;
-				break;
-
-			} else {
-				_pos_sp_triplet_published_invalid_once = false;
-			}
-
-			navigation_mode_new = &_rtl;
-
-			break;
-
 		case vehicle_status_s::NAVIGATION_STATE_AUTO_TAKEOFF:
 			_pos_sp_triplet_published_invalid_once = false;
 			navigation_mode_new = &_takeoff;
@@ -1099,6 +1084,7 @@ void Navigator::run()
 		case vehicle_status_s::NAVIGATION_STATE_MANUAL_PARKING:
 		case vehicle_status_s::NAVIGATION_STATE_POSCTL:
 		case vehicle_status_s::NAVIGATION_STATE_AUTO_LAND:
+		case vehicle_status_s::NAVIGATION_STATE_AUTO_RTL:
 		case vehicle_status_s::NAVIGATION_STATE_DESCEND:
 		case vehicle_status_s::NAVIGATION_STATE_TERMINATION:
 		case vehicle_status_s::NAVIGATION_STATE_OFFBOARD:

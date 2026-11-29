@@ -282,7 +282,7 @@ TEST_F(FailsafeTest, CanTakeoverDegradedFailsafe)
 	state.vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
 	hrt_abstime time = 3847124342;
 	failsafe_flags_s failsafe_flags{};
-	mode_util::getModeRequirements(state.vehicle_type, failsafe_flags); // Load mode requirements to degrade without valid position estimate
+	mode_util::getModeRequirements(state.vehicle_type, failsafe_flags);
 	bool user_intended_mode_updated = false;
 
 	uint8_t updated_user_intented_mode = failsafe.update(time, state, user_intended_mode_updated, false, failsafe_flags);
@@ -301,15 +301,16 @@ TEST_F(FailsafeTest, CanTakeoverDegradedFailsafe)
 	ASSERT_EQ(updated_user_intented_mode, state.user_intended_mode);
 	ASSERT_EQ(failsafe.selectedAction(), FailsafeBase::Action::RTL);
 
-	// Global position gets invalid -> Land
+	// Pilot input becomes unavailable -> Land
 	time += 10_ms;
-	failsafe_flags.global_position_invalid = true;
+	failsafe_flags.manual_control_signal_lost = true;
 	updated_user_intented_mode = failsafe.update(time, state, user_intended_mode_updated, false, failsafe_flags);
 	ASSERT_EQ(updated_user_intented_mode, state.user_intended_mode);
 	ASSERT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
 
 	// User wants takeover -> Altitude mode + Warning
 	time += 10_ms;
+	failsafe_flags.manual_control_signal_lost = false;
 	user_intended_mode_updated = true;
 	state.user_intended_mode = vehicle_status_s::NAVIGATION_STATE_ALTCTL;
 	updated_user_intented_mode = failsafe.update(time, state, user_intended_mode_updated, false, failsafe_flags);
@@ -703,7 +704,7 @@ TEST_F(FailsafeTest, FallbackAltitudeRequiresManualControl)
 	failsafe_flags.local_position_invalid_relaxed = true;
 	time += 10_ms;
 	failsafe.update(time, state, false, false, failsafe_flags);
-	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::RTL);
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
 }
 
 TEST_F(FailsafeTest, FallbackAltitudeUsesNavRclActParam)
@@ -915,6 +916,35 @@ TEST_F(FailsafeTest, MulticopterLandAndDescendUseAttitudeControl)
 		EXPECT_FALSE(control_mode.flag_control_altitude_enabled);
 		EXPECT_FALSE(control_mode.flag_control_climb_rate_enabled);
 	}
+}
+
+TEST_F(FailsafeTest, ReturnNeedsPilotInputButNoPosition)
+{
+	const int32_t nav_rcl_act = 2; // Return
+	param_set(param_handle(px4::params::NAV_RCL_ACT), &nav_rcl_act);
+
+	failsafe_flags_s flags{};
+	mode_util::getModeRequirements(vehicle_status_s::VEHICLE_TYPE_ROTARY_WING, flags);
+	flags.local_position_invalid = true;
+	flags.local_position_invalid_relaxed = true;
+	flags.local_altitude_invalid = true;
+	flags.global_position_invalid = true;
+	flags.home_position_invalid = true;
+
+	Failsafe failsafe(nullptr);
+	FailsafeBase::State state{};
+	state.armed = true;
+	state.vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	state.user_intended_mode = vehicle_status_s::NAVIGATION_STATE_AUTO_RTL;
+	const hrt_abstime now = 5_s;
+
+	failsafe.update(now, state, false, false, flags);
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::None);
+
+	flags.manual_control_signal_lost = true;
+	failsafe.update(now + 10_ms, state, false, false, flags);
+	failsafe.update(now + 6_s, state, false, false, flags);
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
 }
 
 TEST_F(FailsafeTest, NoNotificationWhileDisarmed)
@@ -1144,12 +1174,12 @@ TEST_F(FailsafeTest, FixedWingMissionTakeoffWithoutPosition)
 	failsafe.update(time, state, false, false, fw_flags);
 	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::None);
 
-	// Takeoff item done: the mission cannot continue without a position, so it falls back to Land.
+	// Takeoff item done: the mission cannot continue without a position, so it falls back to Return.
 	state.fw_mission_takeoff = false;
 	failsafe.update(time, state, false, false, fw_flags);
 	time += 6_s;
 	failsafe.update(time, state, false, false, fw_flags);
-	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::Land);
+	EXPECT_EQ(failsafe.selectedAction(), FailsafeBase::Action::RTL);
 }
 
 TEST_F(FailsafeTest, GnssLostUsesGnssLossActParam)

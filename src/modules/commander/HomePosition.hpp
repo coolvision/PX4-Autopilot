@@ -67,6 +67,7 @@ public:
 	~HomePosition() = default;
 
 	bool setHomePosition(bool force = false);
+	void setStartupHome();
 	void setInAirHomePosition();
 	bool setManually(double lat, double lon, float alt, float roll, float pitch, float yaw);
 	void setTakeoffTime(uint64_t takeoff_time) { _takeoff_time = takeoff_time; }

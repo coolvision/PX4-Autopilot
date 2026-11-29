@@ -225,6 +225,39 @@ protected:
 	uORB::Subscription _home_sub{ORB_ID(home_position)};
 };
 
+TEST_F(HomePositionTest, StartsAtLocalOriginWithoutPosition)
+{
+	vehicle_local_position_s local_position{};
+	local_position.timestamp = hrt_absolute_time();
+	_lpos_pub.publish(local_position);
+	_flags.local_position_invalid = true;
+	_flags.global_position_invalid = true;
+
+	_home->setStartupHome();
+	const home_position_s home = readHome();
+	EXPECT_TRUE(home.valid_lpos);
+	EXPECT_FLOAT_EQ(home.x, 0.f);
+	EXPECT_FLOAT_EQ(home.y, 0.f);
+	EXPECT_FLOAT_EQ(home.z, 0.f);
+	EXPECT_FALSE(home.valid_hpos);
+	EXPECT_FALSE(home.valid_alt);
+
+	_home->update(true, true);
+	EXPECT_EQ(readHome().update_count, home.update_count);
+
+	vehicle_land_detected_s land{};
+	land.timestamp = hrt_absolute_time();
+	land.landed = true;
+	_land_pub.publish(land);
+	_flags.attitude_invalid = false;
+	_home->update(true, true);
+	const home_position_s with_attitude = readHome();
+	EXPECT_TRUE(with_attitude.valid_attitude);
+	EXPECT_TRUE(with_attitude.valid_lpos);
+	EXPECT_FLOAT_EQ(with_attitude.z, 0.f);
+	EXPECT_FALSE(with_attitude.valid_hpos);
+}
+
 // Local-only home completed in the air: the global home altitude must be derived from the
 // vertical distance between the current position and home, from the fused global position
 // as well as from the raw GNSS position. A non-zero home.z separates the sign of the two terms.

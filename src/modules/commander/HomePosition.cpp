@@ -96,6 +96,15 @@ bool HomePosition::hasMovedFromCurrentHomeLocation()
 	       || (home_dist_z > fmaxf(epv * 2.f, kMinHomePositionChangeEPV));
 }
 
+void HomePosition::setStartupHome()
+{
+	home_position_s home{};
+	fillLocalHomePos(home, 0.f, 0.f, 0.f);
+	home.timestamp = hrt_absolute_time();
+	home.update_count = 1;
+	_home_position_pub.update(home);
+}
+
 bool HomePosition::setHomePosition(bool force)
 {
 	if (_home_position_pub.get().manual_home && !force) {
@@ -152,6 +161,12 @@ bool HomePosition::setHomePosition(bool force)
 		home.valid_alt = true;
 
 		updated = true;
+	}
+
+	const home_position_s &previous_home = _home_position_pub.get();
+
+	if (!home.valid_lpos && !home.valid_hpos && previous_home.valid_lpos) {
+		fillLocalHomePos(home, previous_home.x, previous_home.y, previous_home.z);
 	}
 
 	if (updated) {
